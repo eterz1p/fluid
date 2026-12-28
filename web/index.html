@@ -9,7 +9,7 @@
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
   #status { position: fixed; bottom: 12px; width: 100%; text-align: center; pointer-events: none; }
   #place { position: fixed; inset: 0; touch-action: none; cursor: crosshair; }
-  #text-box { position: fixed; box-sizing: border-box; padding: 0; border: 1px dashed #8a8a93; outline: 0; background: none; color: #c2c2c2; font: bold 16px Arial, sans-serif; letter-spacing: 0.05em; pointer-events: none; }
+  #text-box { position: fixed; box-sizing: border-box; padding: 0; border: 1px dashed #8a8a93; outline: 0; background: none; color: #8a8a93; font: bold 16px Arial, sans-serif; letter-spacing: 0.05em; pointer-events: none; }
   #back { position: fixed; top: 0; left: 0; padding: 12px 16px; color: #8a8a93; font: 18px Arial, sans-serif; text-decoration: none; }
   #back:hover, #back:focus-visible { color: #fff; }
   #debug { position: fixed; top: 48px; left: 12px; width: 290px; max-height: calc(100vh - 84px); overflow: auto; padding: 12px; background: rgba(20, 20, 20, 0.9); border: 1px solid #444; border-radius: 6px; font: 12px ui-monospace, Consolas, monospace; }
@@ -345,8 +345,7 @@ async function main() {
     textBox.scrollLeft = 0;
   };
   textBox.addEventListener('input', fitText);
-  // Enter confirms: the box goes away and the letters become ink, in the same place.
-  const textColor = [0xc2 / 255, 0xc2 / 255, 0xc2 / 255];
+  // Enter confirms: the box goes away and the letters become ink of the picked color, in the same place.
   const refill = document.getElementById('refill');
   textBox.addEventListener('keydown', ev => {
     if (ev.key !== 'Enter') return;
@@ -359,7 +358,7 @@ async function main() {
       const middle = box.top + box.height / 2;
       pen.fillText(textBox.value, box.left + 1, middle + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2);
     });
-    gpu.writeText(textColor, 1);
+    gpu.writeText(hsvToRgb(...picked), 1);
     textBox.hidden = true;
   });
   document.getElementById('add-text').addEventListener('click', () => {
@@ -515,10 +514,10 @@ async function main() {
       steps++;
       gpu.advect(new Float32Array(e.memory.buffer, state, len), config.speed / 60, config.fade);
       if (refill.checked) {
-        // Slightly brighter than textColor, to make up for the ink that fades each step.
+        // Slightly brighter than the picked color, to make up for the ink that fades each step.
         const amount = 0.02;
         const boost = (1 - (1 - amount) * config.fade) / amount;
-        gpu.writeText(textColor.map(c => c * boost), amount);
+        gpu.writeText(hsvToRgb(...picked).map(c => c * boost), amount);
       }
     }
     frames++;
