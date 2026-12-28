@@ -502,6 +502,7 @@ async function main() {
     canvas.addEventListener(type, () => { last = null; });
 
   // Start with the name in the middle, a fifth of the screen high, or smaller if it is too wide.
+  let nameLeft;
   gpu.setText(pen => {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     const setSize = size => {
@@ -512,11 +513,13 @@ async function main() {
     };
     let [left, right, up, down] = setSize(100);
     [left, right, up, down] = setSize(100 * Math.min(height / 5 / (up + down), width * 0.9 / (left + right)));
+    nameLeft = (1 - (left + right) / width) / 2;
     pen.fillText('eterz1p', (width + left - right) / 2, (height + up - down) / 2);
   });
   gpu.writeText(hsvToRgb(...picked), 1);
-  // One amethyst (#9966cc) strike from left to right, straight through the name: 40 drops, 4 per step.
-  const amethyst = [0.6, 0.4, 0.8].map(c => c * 0.4); // Thinned, as the drops overlap.
+  // One quick strike, like a mouse drag from the left edge to just before the name, which it then bumps into.
+  const strikeEnd = nameLeft - 0.04;
+  const strikeColor = hsvToRgb(290, 1, 1);
   let shot = 0;
 
   // Step 60 times per second of real time, whatever the screen's refresh rate.
@@ -528,7 +531,7 @@ async function main() {
     previous = now;
     for (; due >= 1; due--) {
       if (paused) continue;
-      for (let i = 0; i < 4 && shot < 40; i++) splat(++shot / 40, 0.5, 0.1, 0, amethyst);
+      for (let i = 0; i < 2 && shot < 12; i++) splat(++shot / 12 * strikeEnd, 0.5, 0.5, 0, strikeColor);
       const start = performance.now();
       e.fluid_step(state, len, config.speed / 60, config.iterations);
       stepTime += performance.now() - start;
