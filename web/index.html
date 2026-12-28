@@ -10,6 +10,7 @@
   #status { position: fixed; bottom: 12px; width: 100%; text-align: center; pointer-events: none; }
   #place { position: fixed; inset: 0; touch-action: none; cursor: crosshair; }
   #text-box { position: fixed; box-sizing: border-box; padding: 0; border: 1px dashed #8a8a93; outline: 0; background: none; color: #8a8a93; font: bold 16px Arial, sans-serif; letter-spacing: 0.05em; pointer-events: none; }
+  #text-box:read-only { border-color: transparent; }
   #back { position: fixed; top: 0; left: 0; padding: 12px 16px; color: #8a8a93; font: 18px Arial, sans-serif; text-decoration: none; }
   #back:hover, #back:focus-visible { color: #fff; }
   #debug { position: fixed; top: 48px; left: 12px; width: 290px; max-height: calc(100vh - 84px); overflow: auto; padding: 12px; background: rgba(20, 20, 20, 0.9); border: 1px solid #444; border-radius: 6px; font: 12px ui-monospace, Consolas, monospace; }
@@ -311,9 +312,17 @@ async function main() {
     textBox.scrollLeft = 0;
   };
   textBox.addEventListener('input', fitText);
+  // Enter confirms: the box and caret go away and the letters stay.
+  textBox.addEventListener('keydown', ev => {
+    if (ev.key !== 'Enter') return;
+    textBox.readOnly = true;
+    textBox.blur();
+  });
   document.getElementById('add-text').addEventListener('click', () => {
     panel.hidden = true;
-    textBox.value = '';    textBox.hidden = true;
+    textBox.value = '';
+    textBox.readOnly = false;
+    textBox.hidden = true;
     place.hidden = false;
   });
   place.addEventListener('pointerdown', ev => {
@@ -402,7 +411,7 @@ async function main() {
 
   // Stirring the fluid keeps the caret in the box.
   canvas.addEventListener('mousedown', ev => {
-    if (textBox.hidden) return;
+    if (textBox.hidden || textBox.readOnly) return;
     ev.preventDefault();
     textBox.focus();
   });
