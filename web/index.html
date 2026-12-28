@@ -1,0 +1,388 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fluid simulator</title>
+<style>
+  body { margin: 0; overflow: hidden; background: #000; color: #bbb; font: 14px system-ui, sans-serif; }
+  canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: none; cursor: crosshair; }
+  #status { position: fixed; bottom: 12px; width: 100%; text-align: center; pointer-events: none; }
+  #debug { position: fixed; top: 12px; left: 12px; width: 290px; max-height: calc(100vh - 48px); overflow: auto; padding: 12px; background: rgba(20, 20, 20, 0.9); border: 1px solid #444; border-radius: 6px; font: 12px ui-monospace, Consolas, monospace; }
+  #debug[hidden] { display: none; }
+  #debug label { display: grid; grid-template-columns: 1fr auto; margin-bottom: 8px; }
+  #debug input { grid-column: 1 / -1; width: 100%; }
+  #debug button { margin: 4px 4px 0 0; font: inherit; }
+  #stats { margin: 0 0 10px; white-space: pre; }
+  #debug input[type=checkbox] { width: auto; margin: 0 6px 0 0; }
+  #debug input[type=color] { width: 100%; height: 32px; margin: 0 0 8px; padding: 0; border: 0; background: none; }
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="status"></div>
+<div id="debug" hidden>
+  <pre id="stats"></pre>
+  <div id="controls"></div>
+  <div id="picker">
+    <div><input type="checkbox" id="random" checked>Random color for each drag</div>
+    <p>Ink color <span id="hex"></span></p>
+    <input type="color" id="swatch" aria-label="Ink color">
+  </div>
+  <button id="pause">Pause</button><button id="clear">Clear</button><button id="reset">Reset values</button>
+</div>
+<script>
+// fluid.wasm as base64, so the page works from file:// (see README.md).
+const FLUID_WASM = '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IgJBAnRBpIDAgABqIAY2AgAgBg0AQQBBACkDgILAgABCfiACrYmDNwOAgsCAAAsgBCAAaiEACwJAIAAgBWoiAkEAKAKcgMCAAE8NACACKAIAIgRBAXENACACKAIQIQYCQCACKAIUIgJFDQAgAiAGNgIQCyAEQXBxIQQCQAJAIAZFDQAgBiACNgIUDAELIARBHiAEZyIGa3ZBAXEgBkEBdGtBNGoiBkECdEGkgMCAAGogAjYCACACDQBBAEEAKQOAgsCAAEJ+IAatiYM3A4CCwIAACyAEIABqIgAgBWohAgsgBUEANgIMIAUgAEECcjYCACACQXxqIAA2AgAgBSAAQR4gAGciBmt2QQFxIAZBAXRrQTRqIgZBAnRBpIDAgABqIgQoAgAiADYCFCAFQQA2AhAgBCAFNgIAAkAgAEUNACAAIAU2AhALQQBBACkDgILAgABCASAGrYaENwOAgsCAAAJAIAJBACgCnIDAgABHDQBBACAFNgKggMCAAA8LIAIgAigCAEF9cUEAQQIgBRtyNgIACw8LEIOAgIAAAAsJABCIgICAAAALDAAgACABEIGAgIAACwoAIAAQgoCAgAALCABBiILAgAALdQECfiAAIANCIIgiBSABQiCIIgZ+IAIgA358IAQgAX58IANC/////w+DIgMgAUL/////D4MiAX4iAkIgiCADIAZ+fCIDQiCIfCADQv////8PgyAFIAF+fCIBQiCIfDcDCCAAIAFCIIYgAkL/////D4OENwMAC74BAQV/QQAhAEEAKAKMgMCAAEGMgMCAAGoiAS0AACECQQAoApCAwIAAIQMCQAJAIAJBAUcNACABKAAAQYGEyQFGDQELA0AgASAAaiECIABBAWoiBCEAIAItAAANAAtBAEETNgKIgsCAAEEAIAM2AoyCwIAAQQAgATYCkILAgABBACAEQX9qNgKUgsCAAAALQQBBEzYCiILAgABBACADNgKMgsCAAEEAIAEoAAQ2ApCCwIAAQQBBADYClILAgAAACy8AQQBBATYCiILAgABBACABNgKMgsCAAEEAIAA2ApCCwIAAQQBBADYClILAgAAACy8AQQBBBDYCiILAgABBACABNgKMgsCAAEEAIAA2ApCCwIAAQQBBADYClILAgAAACy8AQQBBCTYCiILAgABBACABNgKMgsCAAEEAIAA2ApCCwIAAQQBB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';
+// The ink: a high-resolution texture that the GPU carries along the velocity computed in Blood.
+function createInk(canvas) {
+  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
+  if (!gl || !gl.getExtension('EXT_color_buffer_float')) throw new Error('this browser lacks WebGL2 float textures');
+  // Longest side of the ink texture, in texels. Higher is sharper and costs more GPU time.
+  const maxInk = 1440;
+
+  const compile = fragment => {
+    const program = gl.createProgram();
+    for (const [type, source] of [
+      [gl.VERTEX_SHADER, `#version 300 es
+        out vec2 uv;
+        void main() {
+          uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+          gl_Position = vec4(uv * 2.0 - 1.0, 0.0, 1.0);
+        }`],
+      [gl.FRAGMENT_SHADER, `#version 300 es
+        precision highp float;
+        in vec2 uv;
+        out vec4 result;
+        ${fragment}`],
+    ]) {
+      const shader = gl.createShader(type);
+      gl.shaderSource(shader, source);
+      gl.compileShader(shader);
+      if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader));
+      gl.attachShader(program, shader);
+    }
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program));
+    const uniform = name => gl.getUniformLocation(program, name);
+    return { program, uniform };
+  };
+
+  // In every texture, y runs down the screen as in lib.blood; only the final draw flips it.
+  const carry = compile(`
+    uniform sampler2D ink, velocity;
+    uniform float dt, fade;
+    void main() {
+      // The velocity texture includes the border cells, hence 130.
+      vec2 v = texture(velocity, (uv * 128.0 + 1.0) / 130.0).xy;
+      result = texture(ink, uv - dt * v) * fade;
+    }`);
+  const drop = compile(`
+    uniform vec2 center;
+    uniform vec3 color;
+    uniform float radius;
+    void main() {
+      vec2 d = (uv - center) * 128.0;
+      result = vec4(color * max(0.0, 1.0 - dot(d, d) / (radius * radius)), 0.0);
+    }`);
+  const show = compile(`
+    uniform sampler2D ink;
+    void main() {
+      // A little noise hides color banding in dark gradients.
+      float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      result = vec4(texture(ink, vec2(uv.x, 1.0 - uv.y)).rgb + noise / 255.0, 1.0);
+    }`);
+
+  const texture = (format, width, height) => {
+    const t = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, t);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, format, width, height);
+    for (const side of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, side, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    return t;
+  };
+  const target = (width, height) => {
+    const t = texture(gl.RGBA16F, width, height);
+    const buffer = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, buffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    gl.clear(gl.COLOR_BUFFER_BIT);
+    return { texture: t, buffer, width, height };
+  };
+
+  const velocity = texture(gl.RG16F, 130, 130);
+  const pairs = new Float32Array(130 * 130 * 2);
+  let front, back;
+
+  // Matches the canvas to the screen's physical pixels, keeping the ink across resizes and rotations.
+  const resize = () => {
+    const ratio = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(canvas.clientWidth * ratio));
+    const height = Math.max(1, Math.round(canvas.clientHeight * ratio));
+    if (front && canvas.width === width && canvas.height === height) return;
+    canvas.width = width;
+    canvas.height = height;
+    const scale = Math.min(1, maxInk / Math.max(width, height));
+    const w = Math.max(1, Math.round(width * scale));
+    const h = Math.max(1, Math.round(height * scale));
+    const next = target(w, h);
+    if (front) {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, front.buffer);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, next.buffer);
+      gl.blitFramebuffer(0, 0, front.width, front.height, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.LINEAR);
+      for (const old of [front, back]) {
+        gl.deleteFramebuffer(old.buffer);
+        gl.deleteTexture(old.texture);
+      }
+    }
+    front = next;
+    back = target(w, h);
+  };
+  resize();
+  addEventListener('resize', resize);
+
+  const run = (pass, output) => {
+    gl.useProgram(pass.program);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, output ? output.buffer : null);
+    gl.viewport(0, 0, output ? output.width : canvas.width, output ? output.height : canvas.height);
+  };
+  const bind = (unit, t) => {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, t);
+  };
+
+  return {
+    size: () => `${front.width} x ${front.height}`,
+    advect(state, dt, fade) {
+      for (let i = 0; i < 130 * 130; i++) {
+        pairs[2 * i] = state[i];
+        pairs[2 * i + 1] = state[130 * 130 + i];
+      }
+      bind(1, velocity);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 130, 130, gl.RG, gl.FLOAT, pairs);
+      bind(0, front.texture);
+      run(carry, back);
+      gl.uniform1i(carry.uniform('ink'), 0);
+      gl.uniform1i(carry.uniform('velocity'), 1);
+      gl.uniform1f(carry.uniform('dt'), dt);
+      gl.uniform1f(carry.uniform('fade'), fade);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      [front, back] = [back, front];
+    },
+    splat(x, y, color, radius) {
+      run(drop, front);
+      gl.uniform2f(drop.uniform('center'), x, y);
+      gl.uniform3fv(drop.uniform('color'), color);
+      gl.uniform1f(drop.uniform('radius'), radius);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+    },
+    clear() {
+      for (const t of [front, back]) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, t.buffer);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
+    },
+    draw() {
+      bind(0, front.texture);
+      run(show);
+      gl.uniform1i(show.uniform('ink'), 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+  };
+}
+
+async function main() {
+  const bytes = Uint8Array.from(atob(FLUID_WASM), c => c.charCodeAt(0));
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  const e = instance.exports;
+  e.__wasm_call_ctors?.();
+
+  const len = e.fluid_len() >>> 0;
+  const state = e.blood_alloc(len * 4, 16) >>> 0;
+  if (!state) throw new Error('out of memory');
+  new Float32Array(e.memory.buffer, state, len).fill(0);
+
+  // Debug panel values: [key, label, default, min, max, step]
+  const settings = [
+    ['speed', 'Simulation speed', 1, 0, 3, 0.1],
+    ['fade', 'Ink kept per step', 0.995, 0.95, 1, 0.001],
+    ['iterations', 'Pressure iterations', 30, 1, 80, 1],
+    ['radius', 'Brush size (cells)', 5, 1, 20, 0.5],
+    ['force', 'Drag force', 12, 0, 40, 1],
+    ['brightness', 'Ink amount', 0.6, 0.05, 2, 0.05],
+  ];
+  const config = {};
+  const inputs = settings.map(([key, label, initial, min, max, step]) => {
+    const row = document.createElement('label');
+    const value = document.createElement('span');
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'range', min, max, step });
+    const set = v => { input.value = v; config[key] = Number(v); value.textContent = v; };
+    input.addEventListener('input', () => set(input.value));
+    set(initial);
+    row.append(label, value, input);
+    document.getElementById('controls').append(row);
+    return () => set(initial);
+  });
+
+  // Color picker. The color is kept as hue, saturation and value so the hue survives gray and black.
+  const hsvToRgb = (h, s, v) => [5, 3, 1].map(n => {
+    const k = (n + h / 60) % 6;
+    return v * (1 - s * Math.max(0, Math.min(k, 4 - k, 1)));
+  });
+  const rgbToHsv = (r, g, b) => {
+    const v = Math.max(r, g, b);
+    const range = v - Math.min(r, g, b);
+    let h = 0;
+    if (range) h = v === r ? (g - b) / range : v === g ? (b - r) / range + 2 : (r - g) / range + 4;
+    return [(h * 60 + 360) % 360, v ? range / v : 0, v];
+  };
+  const random = document.getElementById('random');
+  const swatch = document.getElementById('swatch');
+  let picked = [200, 1, 1];
+  const channels = [['Red', 255], ['Green', 255], ['Blue', 255], ['Hue', 360], ['Saturation', 100], ['Value', 100]]
+    .map(([name, max]) => {
+      const row = document.createElement('label');
+      const value = document.createElement('span');
+      const input = document.createElement('input');
+      Object.assign(input, { type: 'range', min: 0, max, step: 1 });
+      row.append(name, value, input);
+      document.getElementById('picker').append(row);
+      return { input, value };
+    });
+  // Redraws every color control from `picked`.
+  const showColor = () => {
+    const rgb = hsvToRgb(...picked).map(c => Math.round(c * 255));
+    [...rgb, picked[0], picked[1] * 100, picked[2] * 100].forEach((v, i) => {
+      channels[i].input.value = Math.round(v);
+      channels[i].value.textContent = Math.round(v);
+    });
+    swatch.value = '#' + rgb.map(c => c.toString(16).padStart(2, '0')).join('');
+    document.getElementById('hex').textContent = swatch.value;
+  };
+  // Choosing a color turns random colors off.
+  const choose = hsv => { picked = hsv; random.checked = false; showColor(); };
+  const fromRgb = rgb => choose(rgbToHsv(...rgb.map(c => c / 255)));
+  channels.forEach(({ input }, i) => input.addEventListener('input', () => {
+    if (i < 3) return fromRgb(channels.slice(0, 3).map(c => Number(c.input.value)));
+    const hsv = [...picked];
+    hsv[i - 3] = Number(input.value) / (i === 3 ? 1 : 100);
+    choose(hsv);
+  }));
+  swatch.addEventListener('input', () => fromRgb([1, 3, 5].map(i => parseInt(swatch.value.slice(i, i + 2), 16))));
+  showColor();
+
+  const panel = document.getElementById('debug');
+  addEventListener('keydown', ev => {
+    if (ev.code !== 'Backquote' || ev.repeat) return;
+    ev.preventDefault();
+    panel.hidden = !panel.hidden;
+  });
+  let paused = false;
+  const pause = document.getElementById('pause');
+  pause.addEventListener('click', () => {
+    paused = !paused;
+    pause.textContent = paused ? 'Resume' : 'Pause';
+  });
+  document.getElementById('clear').addEventListener('click', () => {
+    new Float32Array(e.memory.buffer, state, len).fill(0);
+    gpu.clear();
+  });
+  document.getElementById('reset').addEventListener('click', () => {
+    inputs.forEach(reset => reset());
+    picked = [200, 1, 1];
+    random.checked = true;
+    showColor();
+  });
+
+  // Reads the velocity straight from the simulation buffer (see lib.blood).
+  const measure = () => {
+    const s = new Float32Array(e.memory.buffer, state, len);
+    const cells = 130 * 130;
+    let speed = 0, divergence = 0;
+    for (let y = 1; y <= 128; y++) {
+      for (let x = 1; x <= 128; x++) {
+        const i = y * 130 + x;
+        speed = Math.max(speed, Math.hypot(s[i], s[cells + i]));
+        divergence = Math.max(divergence, Math.abs(s[i + 1] - s[i - 1] + s[cells + i + 130] - s[cells + i - 130]) * 64);
+      }
+    }
+    return { speed, divergence };
+  };
+  const canvas = document.getElementById('view');
+  const gpu = createInk(canvas);  let ink = [0, 0, 0];
+  let last = null;
+
+  const splat = (x, y, du, dv, rgb) => {
+    e.fluid_splat(state, len, x, y, du, dv, config.radius);
+    gpu.splat(x, y, rgb.map(c => c * config.brightness), config.radius);
+  };
+  const position = ev => {
+    const r = canvas.getBoundingClientRect();
+    return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height];
+  };
+
+  canvas.addEventListener('pointerdown', ev => {
+    canvas.setPointerCapture(ev.pointerId);
+    last = position(ev);
+    ink = hsvToRgb(...(random.checked ? [Math.random() * 360, 1, 1] : picked));
+  });
+  canvas.addEventListener('pointermove', ev => {
+    if (!last) return;
+    const [x, y] = position(ev);
+    splat(x, y, (x - last[0]) * config.force, (y - last[1]) * config.force, ink);
+    last = [x, y];
+  });
+  for (const type of ['pointerup', 'pointercancel'])
+    canvas.addEventListener(type, () => { last = null; });
+
+  // Two opposing jets so there is something to see before the first drag.
+  for (let i = 0; i < 4; i++) {
+    splat(0.3, 0.55, 0.5, 0, hsvToRgb(200, 1, 1));
+    splat(0.7, 0.45, -0.5, 0, hsvToRgb(20, 1, 1));
+  }
+
+  // Step 60 times per second of real time, whatever the screen's refresh rate.
+  let previous = performance.now();
+  let due = 0;
+  let frames = 0, steps = 0, stepTime = 0, reported = previous;
+  (function frame(now = previous) {
+    due = Math.min(due + (now - previous) * 0.06, 2);
+    previous = now;
+    for (; due >= 1; due--) {
+      if (paused) continue;
+      const start = performance.now();
+      e.fluid_step(state, len, config.speed / 60, config.iterations);
+      stepTime += performance.now() - start;
+      steps++;
+      gpu.advect(new Float32Array(e.memory.buffer, state, len), config.speed / 60, config.fade);
+    }
+    frames++;
+    if (now - reported >= 250) {
+      if (!panel.hidden) {
+        const m = measure();
+        document.getElementById('stats').textContent = [
+          `FPS             ${Math.round(frames * 1000 / (now - reported))}`,
+          `CPU step time   ${steps ? (stepTime / steps).toFixed(2) + ' ms' : '-'}`,
+          `Max speed       ${m.speed.toFixed(3)}`,
+          `Max divergence  ${m.divergence.toFixed(3)}`,
+          `Physics grid    128 x 128`,
+          `Ink resolution  ${gpu.size()}`,
+          `Screen pixels   ${canvas.width} x ${canvas.height}`,
+        ].join('\n');
+      }
+      frames = steps = stepTime = 0;
+      reported = now;
+    }
+    gpu.draw();
+    requestAnimationFrame(frame);
+  })();
+}
+main().catch(err => { document.getElementById('status').textContent = 'Failed to start: ' + err.message; });
+</script>
+</body>
+</html>

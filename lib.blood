@@ -1,0 +1,149 @@
+namespace fluid
+
+// The velocity half of Jos Stam's "stable fluids", on an N x N grid with a one-cell border.
+// The ink is carried and drawn at high resolution on the GPU (see web/index.html).
+// All state lives in one caller-owned buffer of equal-sized fields.
+
+fn n() -> u64 { 128 }
+fn w() -> u64 { 130 }
+fn cells() -> u64 { 16900 }
+
+// Field numbers inside the state buffer.
+fn vx() -> u64 { 0 }
+fn vy() -> u64 { 1 }
+fn tmp_a() -> u64 { 2 }
+fn tmp_b() -> u64 { 3 }
+
+fn at(field: u64, x: u64, y: u64) -> u64 { field * cells() + y * w() + x }
+
+fn clampf(v: f32, lo: f32, hi: f32) -> f32 {
+    if v < lo { lo } else if v > hi { hi } else { v }
+}
+
+// kind 1 mirrors x velocity at the side walls, kind 2 mirrors y velocity at top and bottom.
+fn walls(mut s: [f32], f: u64, kind: u64) {
+    for i in 1..=n() {
+        let sx: f32 = if kind == 1 { -1.0 } else { 1.0 }
+        let sy: f32 = if kind == 2 { -1.0 } else { 1.0 }
+        s[at(f, 0, i)] = sx * s[at(f, 1, i)]
+        s[at(f, n() + 1, i)] = sx * s[at(f, n(), i)]
+        s[at(f, i, 0)] = sy * s[at(f, i, 1)]
+        s[at(f, i, n() + 1)] = sy * s[at(f, i, n())]
+    }
+}
+
+fn copy_field(mut s: [f32], from: u64, to: u64) {
+    for i in 0..cells() {
+        s[to * cells() + i] = s[from * cells() + i]
+    }
+}
+
+// Writes into `dst` the values of `src` carried along the velocity field for `dt`.
+fn advect(mut s: [f32], dst: u64, src: u64, dt: f32) {
+    let step: f32 = dt * 128.0
+    for y in 1..=n() {
+        for x in 1..=n() {
+            let px = clampf(x.to_f32() - step * s[at(vx(), x, y)], 0.5, 128.5)
+            let py = clampf(y.to_f32() - step * s[at(vy(), x, y)], 0.5, 128.5)
+            let x0 = px.to_u64()
+            let y0 = py.to_u64()
+            let fx = px - x0.to_f32()
+            let fy = py - y0.to_f32()
+            let top = s[at(src, x0, y0)] * (1.0 - fx) + s[at(src, x0 + 1, y0)] * fx
+            let bottom = s[at(src, x0, y0 + 1)] * (1.0 - fx) + s[at(src, x0 + 1, y0 + 1)] * fx
+            s[at(dst, x, y)] = top * (1.0 - fy) + bottom * fy
+        }
+    }
+}
+
+// Removes divergence so the velocity field conserves mass.
+fn project(mut s: [f32], iterations: u32) {
+    let p = tmp_a()
+    let div = tmp_b()
+    for y in 1..=n() {
+        for x in 1..=n() {
+            let dx = s[at(vx(), x + 1, y)] - s[at(vx(), x - 1, y)]
+            let dy = s[at(vy(), x, y + 1)] - s[at(vy(), x, y - 1)]
+            s[at(div, x, y)] = -0.5 * (dx + dy) / 128.0
+            s[at(p, x, y)] = 0.0
+        }
+    }
+    walls(mut s, div, 0)
+    walls(mut s, p, 0)
+    for _k in 0..iterations {
+        for y in 1..=n() {
+            for x in 1..=n() {
+                let around = s[at(p, x - 1, y)] + s[at(p, x + 1, y)] + s[at(p, x, y - 1)] + s[at(p, x, y + 1)]
+                s[at(p, x, y)] = (s[at(div, x, y)] + around) * 0.25
+            }
+        }
+        walls(mut s, p, 0)
+    }
+    for y in 1..=n() {
+        for x in 1..=n() {
+            s[at(vx(), x, y)] = s[at(vx(), x, y)] - 64.0 * (s[at(p, x + 1, y)] - s[at(p, x - 1, y)])
+            s[at(vy(), x, y)] = s[at(vy(), x, y)] - 64.0 * (s[at(p, x, y + 1)] - s[at(p, x, y - 1)])
+        }
+    }
+    walls(mut s, vx(), 1)
+    walls(mut s, vy(), 2)
+}
+
+/// Number of `f32` values the state buffer must hold.
+@export("fluid_len")
+pub fn len() -> u32 { 67600 }
+
+/// Advances the velocity by `dt` seconds. `iterations` is the number of pressure solver passes.
+@export("fluid_step")
+pub fn step(mut s: [f32], dt: f32, iterations: u32) {
+    advect(mut s, tmp_a(), vx(), dt)
+    advect(mut s, tmp_b(), vy(), dt)
+    copy_field(mut s, tmp_a(), vx())
+    copy_field(mut s, tmp_b(), vy())
+    walls(mut s, vx(), 1)
+    walls(mut s, vy(), 2)
+    project(mut s, iterations)
+}
+
+/// Pushes the fluid in a disc. `x` and `y` run from 0 to 1; `radius` is in cells.
+@export("fluid_splat")
+pub fn splat(mut s: [f32], x: f32, y: f32, du: f32, dv: f32, radius: f32) {
+    // Cell i is centered at (i - 0.5) / 128 on screen.
+    let cx = clampf(x, 0.0, 1.0) * 128.0 + 0.5
+    let cy = clampf(y, 0.0, 1.0) * 128.0 + 0.5
+    for j in 1..=n() {
+        for i in 1..=n() {
+            let dx = i.to_f32() - cx
+            let dy = j.to_f32() - cy
+            let d2 = dx * dx + dy * dy
+            if d2 < radius * radius {
+                let k: f32 = 1.0 - d2 / (radius * radius)
+                s[at(vx(), i, j)] = s[at(vx(), i, j)] + du * k
+                s[at(vy(), i, j)] = s[at(vy(), i, j)] + dv * k
+            }
+        }
+    }
+}
+
+test "splat pushes only near its center" {
+    let s = Vec.filled<f32>(67600, 0.0)
+    splat(mut s, 0.5, 0.5, 1.0, 0.0, 5.0)
+    assert s[at(vx(), 64, 64)] > 0.9
+    assert s[at(vx(), 10, 10)] == 0.0
+    assert s[at(vy(), 64, 64)] == 0.0
+}
+
+test "a push carries the flow forward" {
+    let s = Vec.filled<f32>(67600, 0.0)
+    splat(mut s, 0.5, 0.5, 1.0, 0.0, 5.0)
+    for _i in 0..10 {
+        step(mut s, 0.016, 30)
+    }
+    let ahead: f32 = 0.0
+    let behind: f32 = 0.0
+    for x in 1..=16 {
+        ahead = ahead + s[at(vx(), 69 + x, 64)]
+        behind = behind + s[at(vx(), 60 - x, 64)]
+    }
+    assert ahead > behind
+}
