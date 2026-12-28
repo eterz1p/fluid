@@ -330,18 +330,19 @@ async function main() {
     return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height];
   };
 
-  // Moves a point onto the line, whose direction is set by the first 8 pixels of the drag:
-  // horizontal, vertical or diagonal on screen. Returns null until then.
+  // Moves a point onto the line, whose direction is the vector of the drag's first 12 pixels.
+  // Returns null until the pointer has moved that far.
   const straighten = (x, y) => {
     const w = canvas.clientWidth, h = canvas.clientHeight;
     const dx = (x - line.x) * w, dy = (y - line.y) * h;
-    if (line.angle === undefined) {
-      if (Math.hypot(dx, dy) < 8) return null;
-      line.angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+    if (!line.direction) {
+      const moved = Math.hypot(dx, dy);
+      if (moved < 12) return null;
+      line.direction = [dx / moved, dy / moved];
     }
-    const cos = Math.cos(line.angle), sin = Math.sin(line.angle);
-    const along = dx * cos + dy * sin;
-    return [line.x + along * cos / w, line.y + along * sin / h];
+    const [ux, uy] = line.direction;
+    const along = dx * ux + dy * uy;
+    return [line.x + along * ux / w, line.y + along * uy / h];
   };
 
   canvas.addEventListener('pointerdown', ev => {
