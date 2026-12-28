@@ -10,7 +10,6 @@
   #status { position: fixed; bottom: 12px; width: 100%; text-align: center; pointer-events: none; }
   #place { position: fixed; inset: 0; touch-action: none; cursor: crosshair; }
   #text-box { position: fixed; box-sizing: border-box; padding: 0; border: 1px dashed #8a8a93; outline: 0; background: none; color: #c2c2c2; font: bold 16px Arial, sans-serif; letter-spacing: 0.05em; pointer-events: none; }
-  #text-box:read-only { border-color: transparent; }
   #back { position: fixed; top: 0; left: 0; padding: 12px 16px; color: #8a8a93; font: 18px Arial, sans-serif; text-decoration: none; }
   #back:hover, #back:focus-visible { color: #fff; }
   #debug { position: fixed; top: 48px; left: 12px; width: 290px; max-height: calc(100vh - 84px); overflow: auto; padding: 12px; background: rgba(20, 20, 20, 0.9); border: 1px solid #444; border-radius: 6px; font: 12px ui-monospace, Consolas, monospace; }
@@ -34,6 +33,7 @@
   <div id="controls"></div>
   <div id="picker">
     <div><input type="checkbox" id="random" checked>Random color for each drag</div>
+    <div><input type="checkbox" id="refill" checked>Text keeps refilling with ink</div>
     <p>Ink color <span id="hex"></span></p>
     <input type="color" id="swatch" aria-label="Ink color">
   </div>
@@ -93,6 +93,11 @@ function createInk(canvas) {
       vec2 d = (uv - center) * 128.0;
       result = vec4(color * max(0.0, 1.0 - dot(d, d) / (radius * radius)), 0.0);
     }`);
+  const write = compile(`
+    uniform sampler2D mask;
+    uniform vec3 color;
+    uniform float amount;
+    void main() { result = vec4(color, texture(mask, uv).a * amount); }`);
   const show = compile(`
     uniform sampler2D ink;
     void main() {
@@ -122,6 +127,7 @@ function createInk(canvas) {
   const velocity = texture(gl.RG16F, 130, 130);
   const pairs = new Float32Array(130 * 130 * 2);
   let front, back;
+  let mask = null;
 
   // Matches the canvas to the screen's physical pixels, keeping the ink across resizes and rotations.
   const resize = () => {
@@ -185,6 +191,33 @@ function createInk(canvas) {
       gl.uniform1f(drop.uniform('radius'), radius);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+    },
+    // Keeps what `draw` paints, in CSS pixels, as the shape of the text. Null removes it.
+    setText(draw) {
+      if (mask) gl.deleteTexture(mask);
+      mask = null;
+      if (!draw) return;
+      const sheet = document.createElement('canvas');
+      sheet.width = front.width;
+      sheet.height = front.height;
+      const pen = sheet.getContext('2d');
+      pen.scale(sheet.width / canvas.clientWidth, sheet.height / canvas.clientHeight);
+      draw(pen);
+      mask = texture(gl.RGBA8, sheet.width, sheet.height);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+    },
+    // Blends the ink inside the letters towards `color`; an amount of 1 replaces it.
+    writeText(color, amount) {
+      if (!mask) return;
+      bind(0, mask);
+      run(write, front);
+      gl.uniform1i(write.uniform('mask'), 0);
+      gl.uniform3fv(write.uniform('color'), color);
+      gl.uniform1f(write.uniform('amount'), amount);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       gl.disable(gl.BLEND);
     },
@@ -312,17 +345,28 @@ async function main() {
     textBox.scrollLeft = 0;
   };
   textBox.addEventListener('input', fitText);
-  // Enter confirms: the box and caret go away and the letters stay.
+  // Enter confirms: the box goes away and the letters become ink, in the same place.
+  const textColor = [0xc2 / 255, 0xc2 / 255, 0xc2 / 255];
+  const refill = document.getElementById('refill');
   textBox.addEventListener('keydown', ev => {
     if (ev.key !== 'Enter') return;
-    textBox.readOnly = true;
-    textBox.blur();
+    const box = textBox.getBoundingClientRect();
+    const style = getComputedStyle(textBox);
+    gpu.setText(pen => {
+      pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+      pen.letterSpacing = style.letterSpacing;
+      const m = pen.measureText(textBox.value);
+      const middle = box.top + box.height / 2;
+      pen.fillText(textBox.value, box.left + 1, middle + (m.fontBoundingBoxAscent - m.fontBoundingBoxDescent) / 2);
+    });
+    gpu.writeText(textColor, 1);
+    textBox.hidden = true;
   });
   document.getElementById('add-text').addEventListener('click', () => {
     panel.hidden = true;
     textBox.value = '';
-    textBox.readOnly = false;
     textBox.hidden = true;
+    gpu.setText(null);
     place.hidden = false;
   });
   place.addEventListener('pointerdown', ev => {
@@ -348,9 +392,11 @@ async function main() {
     if (ev.key !== 'Escape') return;
     corner = null;
     textBox.hidden = place.hidden = true;
+    gpu.setText(null);
   });
 
-  let paused = false;  const pause = document.getElementById('pause');
+  let paused = false;
+  const pause = document.getElementById('pause');
   pause.addEventListener('click', () => {
     paused = !paused;
     pause.textContent = paused ? 'Resume' : 'Pause';
@@ -363,6 +409,7 @@ async function main() {
     inputs.forEach(reset => reset());
     picked = [200, 1, 1];
     random.checked = true;
+    refill.checked = true;
     showColor();
   });
 
@@ -381,7 +428,8 @@ async function main() {
     return { speed, divergence };
   };
   const canvas = document.getElementById('view');
-  const gpu = createInk(canvas);  let ink = [0, 0, 0];
+  const gpu = createInk(canvas);
+  let ink = [0, 0, 0];
   let last = null;
   let line = null;
 
@@ -411,7 +459,7 @@ async function main() {
 
   // Stirring the fluid keeps the caret in the box.
   canvas.addEventListener('mousedown', ev => {
-    if (textBox.hidden || textBox.readOnly) return;
+    if (textBox.hidden) return;
     ev.preventDefault();
     textBox.focus();
   });
@@ -466,6 +514,12 @@ async function main() {
       stepTime += performance.now() - start;
       steps++;
       gpu.advect(new Float32Array(e.memory.buffer, state, len), config.speed / 60, config.fade);
+      if (refill.checked) {
+        // Slightly brighter than textColor, to make up for the ink that fades each step.
+        const amount = 0.02;
+        const boost = (1 - (1 - amount) * config.fade) / amount;
+        gpu.writeText(textColor.map(c => c * boost), amount);
+      }
     }
     frames++;
     if (now - reported >= 250) {
