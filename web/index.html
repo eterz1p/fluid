@@ -319,6 +319,7 @@ async function main() {
   const canvas = document.getElementById('view');
   const gpu = createInk(canvas);  let ink = [0, 0, 0];
   let last = null;
+  let line = null;
 
   const splat = (x, y, du, dv, rgb) => {
     e.fluid_splat(state, len, x, y, du, dv, config.radius);
@@ -329,16 +330,47 @@ async function main() {
     return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height];
   };
 
+  // Moves a point onto the line, whose direction is set by the first 8 pixels of the drag:
+  // horizontal, vertical or diagonal on screen. Returns null until then.
+  const straighten = (x, y) => {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+    const dx = (x - line.x) * w, dy = (y - line.y) * h;
+    if (line.angle === undefined) {
+      if (Math.hypot(dx, dy) < 8) return null;
+      line.angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+    }
+    const cos = Math.cos(line.angle), sin = Math.sin(line.angle);
+    const along = dx * cos + dy * sin;
+    return [line.x + along * cos / w, line.y + along * sin / h];
+  };
+
   canvas.addEventListener('pointerdown', ev => {
     canvas.setPointerCapture(ev.pointerId);
     last = position(ev);
+    line = null;
     ink = hsvToRgb(...(random.checked ? [Math.random() * 360, 1, 1] : picked));
   });
   canvas.addEventListener('pointermove', ev => {
     if (!last) return;
-    const [x, y] = position(ev);
-    splat(x, y, (x - last[0]) * config.force, (y - last[1]) * config.force, ink);
-    last = [x, y];
+    let point = position(ev);
+    if (ev.shiftKey) {
+      line ??= { x: last[0], y: last[1] };
+      point = straighten(...point);
+      if (!point) return;
+    } else if (line) {
+      // Shift was released: carry on freely from the pointer, without a jump.
+      line = null;
+      last = point;
+      return;
+    }
+    const dx = point[0] - last[0], dy = point[1] - last[1];
+    // Lines are filled in between pointer events, with the same ink per distance at any speed.
+    const length = Math.hypot(dx, dy) * 128 / config.radius;
+    const count = line ? Math.max(1, Math.ceil(length * 2)) : 1;
+    const color = line ? ink.map(c => c * length / count) : ink;
+    for (let i = 1; i <= count; i++)
+      splat(last[0] + dx * i / count, last[1] + dy * i / count, dx / count * config.force, dy / count * config.force, color);
+    last = point;
   });
   for (const type of ['pointerup', 'pointercancel'])
     canvas.addEventListener(type, () => { last = null; });

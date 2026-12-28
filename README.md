@@ -1,6 +1,6 @@
 # Fluid simulator
 
-Open `web/index.html` in a browser and drag to stir. Press the key under Esc for the debug panel.
+Open `web/index.html` in a browser and drag to stir. Hold Shift while dragging for a straight line. Press the key under Esc for the debug panel.
 The velocity physics is in `lib.blood`; the ink is moved and drawn by WebGL2 shaders in `web/index.html`.
 
 After changing `lib.blood`, run these in this folder:
