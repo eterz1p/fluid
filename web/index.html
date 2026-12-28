@@ -259,7 +259,7 @@ async function main() {
     ['speed', 'Simulation speed', 1, 0, 3, 0.1],
     ['fade', 'Ink kept per step', 0.995, 0.95, 1, 0.001],
     ['iterations', 'Pressure iterations', 30, 1, 80, 1],
-    ['radius', 'Brush size (cells)', 5, 1, 20, 0.5],
+    ['radius', 'Brush size (cells)', 10, 1, 20, 0.5],
     ['force', 'Drag force', 12, 0, 40, 1],
     ['brightness', 'Ink amount', 0.6, 0.05, 2, 0.05],
   ];
@@ -518,7 +518,7 @@ async function main() {
   });
   gpu.writeText(hsvToRgb(...picked), 1);
   // One quick strike, like a mouse drag from the left edge to just before the name, which it then bumps into.
-  const strikeEnd = nameLeft - 0.04;
+  const strikeEnd = Math.max(0, nameLeft - config.radius / 128);
   const strikeColor = hsvToRgb(290, 1, 1);
   let shot = 0;
 
