@@ -127,7 +127,22 @@ function createInk(canvas) {
   const velocity = texture(gl.RG16F, 130, 130);
   const pairs = new Float32Array(130 * 130 * 2);
   let front, back;
-  let mask = null;
+  let mask = null, drawText = null;
+
+  // Paints the text's shape, again after every resize so that the letters don't stretch.
+  const paintText = () => {
+    if (mask) gl.deleteTexture(mask);
+    mask = null;
+    if (!drawText) return;
+    const sheet = document.createElement('canvas');
+    sheet.width = front.width;
+    sheet.height = front.height;
+    const pen = sheet.getContext('2d');
+    pen.scale(sheet.width / canvas.clientWidth, sheet.height / canvas.clientHeight);
+    drawText(pen);
+    mask = texture(gl.RGBA8, sheet.width, sheet.height);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+  };
 
   // Matches the canvas to the screen's physical pixels, keeping the ink across resizes and rotations.
   const resize = () => {
@@ -152,6 +167,7 @@ function createInk(canvas) {
     }
     front = next;
     back = target(w, h);
+    paintText();
   };
   resize();
   addEventListener('resize', resize);
@@ -196,17 +212,8 @@ function createInk(canvas) {
     },
     // Keeps what `draw` paints, in CSS pixels, as the shape of the text. Null removes it.
     setText(draw) {
-      if (mask) gl.deleteTexture(mask);
-      mask = null;
-      if (!draw) return;
-      const sheet = document.createElement('canvas');
-      sheet.width = front.width;
-      sheet.height = front.height;
-      const pen = sheet.getContext('2d');
-      pen.scale(sheet.width / canvas.clientWidth, sheet.height / canvas.clientHeight);
-      draw(pen);
-      mask = texture(gl.RGBA8, sheet.width, sheet.height);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sheet);
+      drawText = draw;
+      paintText();
     },
     // Blends the ink inside the letters towards `color`; an amount of 1 replaces it.
     writeText(color, amount) {
@@ -284,7 +291,8 @@ async function main() {
   };
   const random = document.getElementById('random');
   const swatch = document.getElementById('swatch');
-  let picked = [200, 1, 1];
+  const startColor = [200, 0, 0xc2 / 255]; // #c2c2c2
+  let picked = startColor;
   const channels = [['Red', 255], ['Green', 255], ['Blue', 255], ['Hue', 360], ['Saturation', 100], ['Value', 100]]
     .map(([name, max]) => {
       const row = document.createElement('label');
@@ -406,7 +414,7 @@ async function main() {
   });
   document.getElementById('reset').addEventListener('click', () => {
     inputs.forEach(reset => reset());
-    picked = [200, 1, 1];
+    picked = startColor;
     random.checked = true;
     refill.checked = true;
     showColor();
@@ -493,11 +501,20 @@ async function main() {
   for (const type of ['pointerup', 'pointercancel'])
     canvas.addEventListener(type, () => { last = null; });
 
-  // Two opposing jets so there is something to see before the first drag.
-  for (let i = 0; i < 4; i++) {
-    splat(0.3, 0.55, 0.5, 0, hsvToRgb(200, 1, 1));
-    splat(0.7, 0.45, -0.5, 0, hsvToRgb(20, 1, 1));
-  }
+  // Start with the name in the middle, a fifth of the screen high, or smaller if it is too wide.
+  gpu.setText(pen => {
+    const width = canvas.clientWidth, height = canvas.clientHeight;
+    const setSize = size => {
+      pen.font = `bold ${size}px Arial, sans-serif`;
+      pen.letterSpacing = size * 0.05 + 'px';
+      const m = pen.measureText('eterz1p');
+      return [m.actualBoundingBoxLeft, m.actualBoundingBoxRight, m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
+    };
+    let [left, right, up, down] = setSize(100);
+    [left, right, up, down] = setSize(100 * Math.min(height / 5 / (up + down), width * 0.9 / (left + right)));
+    pen.fillText('eterz1p', (width + left - right) / 2, (height + up - down) / 2);
+  });
+  gpu.writeText(hsvToRgb(...picked), 1);
 
   // Step 60 times per second of real time, whatever the screen's refresh rate.
   let previous = performance.now();
