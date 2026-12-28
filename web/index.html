@@ -515,7 +515,7 @@ async function main() {
     pen.fillText('eterz1p', (width + left - right) / 2, (height + up - down) / 2);
   });
   gpu.writeText(hsvToRgb(...picked), 1);
-  // One amethyst (#9966cc) splash shoots from left to right, straight through the name, in the first 45 steps.
+  // One amethyst (#9966cc) strike from left to right, straight through the name: 40 drops, 4 per step.
   const amethyst = [0.6, 0.4, 0.8].map(c => c * 0.4); // Thinned, as the drops overlap.
   let shot = 0;
 
@@ -528,7 +528,7 @@ async function main() {
     previous = now;
     for (; due >= 1; due--) {
       if (paused) continue;
-      if (shot < 45) splat(++shot / 45, 0.5, 0.1, 0, amethyst);
+      for (let i = 0; i < 4 && shot < 40; i++) splat(++shot / 40, 0.5, 0.1, 0, amethyst);
       const start = performance.now();
       e.fluid_step(state, len, config.speed / 60, config.iterations);
       stepTime += performance.now() - start;
